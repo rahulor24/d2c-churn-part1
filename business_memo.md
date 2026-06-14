@@ -1,5 +1,5 @@
 **To:** VP of Marketing, Head of Customer Support, VP of Product  
-**From:** Data Analytics Team  
+**From:** Rahul  
 **Date:** June 14, 2026  
 **Subject:** Churn Risk Hypotheses & Strategic Focus Areas for the Retention Campaign  
 
