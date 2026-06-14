@@ -1,61 +1,51 @@
-# Data Quality & Audit Report
+# Data Quality Audit: Findings & Recommended Cleaning Steps
 
-**Project:** D2C Customer Churn Intelligence
-**Date:** June 13, 2026
-**Snapshot Date:** 2025-09-30
+**Prepared by:** Data Analytics Team  
+**Snapshot Date:** September 30, 2025  
 
----
+Before building any models or segmentation, I ran a thorough audit on the raw datasets to make sure we don't feed garbage data into our pipelines. Overall, the datasets link together perfectly (zero orphaned keys or broken joins), but we found a few specific data quality issues that need to be cleaned up first.
 
-## Executive Summary
-An audit of the raw D2C datasets was conducted to ensure data integrity prior to feature engineering and modeling. The raw datasets include customer profiles, transaction records, support logs, web analytics, campaign records, and churn targets. 
-
-Overall, the database exhibits **high reference integrity** with zero dangling joins. However, specific data quality anomalies—such as synthetic duplicate order records, high-value transaction outliers, and significant missingness in customer profile features—have been identified. This report details these findings and provides actionable treatment recommendations.
+Here is a breakdown of what we found and how we should handle it.
 
 ---
 
-## 1. Missing Value Analysis
-Missing values were audited across all datasets. The results are summarized below:
+## 1. Missing Data & Imputation
 
-| Dataset | Column | Null Count | Null % | Business Context & Implications | Recommendation |
-|---|---|---|---|---|---|
-| `customers.csv` | `loyalty_tier` | 1,386 | 57.75% | Indicates that the customer is not enrolled in the loyalty programme. | Impute with `"Not Enrolled"` and treat as a separate categorical level. |
-| `customers.csv` | `skin_type` | 401 | 16.71% | Optional field during signup; reflects customer preference to opt-out. | Impute with `"Unknown"` or `"Not Provided"`. |
-| `orders.csv` | `rating` | 80 | 0.80% | Transaction occurred, but the customer did not provide feedback. | Impute with a dummy value (e.g., `0`) or treat using a flag column `rating_provided`. |
+Most tables are 100% complete, but the `customers` and `orders` tables have some missing values we need to handle before training:
 
-*Note: All other files (`support_tickets.csv`, `web_events_snapshot.csv`, `churn_labels.csv`, `intervention_history.csv`) have **0% missing values**.*
+* **Loyalty Tiers (`loyalty_tier`):** About 57.7% (1,386 customers) have a blank loyalty tier. Looking at the data, this is simply because they haven't signed up for the loyalty program. Instead of dropping them or trying to guess their tier, we should impute this as `"Not Enrolled"`. This lets the model treat it as a distinct category.
+* **Customer Skin Type (`skin_type`):** 16.7% (401 customers) left this blank during signup. Since it's optional, we'll label these as `"Unknown"`.
+* **Order Ratings (`rating`):** A tiny fraction (0.8% or 80 orders) have missing ratings. This just means the customer didn't leave a review after purchase. We should handle this by setting the missing rating to `0` and adding a boolean indicator column (`rating_provided = False`) so the model knows it wasn't a real zero-star review.
 
 ---
 
-## 2. Duplicate Records Analysis
-No exact duplicate rows exist in any of the datasets. However, a key anomaly was found in the orders table:
-* **Duplicate-Like Orders:** `orders.csv` contains **12 records** where the `order_id` ends with the suffix `_DUP` (e.g., `ORD008249_DUP`, `ORD002124_DUP`).
-* **Audit Finding:** These duplicate-like records copy the exact details (customer ID, date, category, gross amount, and rating) of their corresponding base orders (without the `_DUP` suffix).
-* **Treatment Recommendation:** Drop all 12 `_DUP` order lines during feature engineering to avoid double-counting transaction values, order frequencies, and ratings.
+## 2. The Duplicate Order Suffix Issue (`_DUP`)
+
+While there are no identical row duplicates, we found an odd pattern in the `orders` table:
+* There are **12 records** where the `order_id` ends in `_DUP` (like `ORD008249_DUP`).
+* Every single one of these matches an existing order (same customer, date, amount, rating, etc.) except for the `_DUP` suffix. 
+* This looks like a tracking glitch or a test run. We must drop these 12 `_DUP` records during preprocessing. Otherwise, we will double-count their spend and order frequency, which will skew the RFM segments and model features.
 
 ---
 
-## 3. Outlier Analysis
-Outlier detection was performed using the Interquartile Range (IQR) method:
+## 3. Transaction Outliers & Spend Patterns
 
-### A. Gross Order Amount (`gross_amount` in `orders.csv`)
-* **Distribution:** Q1 = 432.85, Q3 = 907.43, IQR = 474.58.
-* **IQR Bounds:** Lower Bound = -279.02 (clamped to 0), Upper Bound = 1,619.30.
-* **Outliers:** **536 records (5.36% of orders)** exceed the upper bound. The maximum order value is **24,789.38**, which is significantly higher than the median order size (~650.0).
-* **Business Context:** These represent high-value bulk purchases or corporate orders. 
-* **Treatment Recommendation:** Do not drop these records since they represent real revenue, but cap extreme values (winzorization at 99th percentile) or use robust scaling techniques (e.g. RobustScaler or Log Transformation) during feature modeling.
+We ran outlier checks on order values and delivery speeds:
 
-### B. Delivery Days (`delivery_days` in `orders.csv`)
-* **Distribution:** Q1 = 3.0, Q3 = 6.0, IQR = 3.0.
-* **IQR Bounds:** Upper Bound = 10.5 days.
-* **Outliers:** Only **3 records (0.03%)** with a value of **11 days**.
-* **Treatment Recommendation:** Keep these records. They represent rare courier delays and are safe to include.
+### Order Amounts (`gross_amount` in `orders.csv`)
+* **The numbers:** The middle 50% of orders are between $432 and $907 (median is ~$650). However, the upper mathematical boundary is $1,619, and we have **536 orders** that exceed this. 
+* **The extremes:** The highest order in the dataset is **$24,789.38**. 
+* **Action plan:** Do not drop these high-value orders. These represent our highest-value bulk/corporate customers, and we can't afford to ignore them. However, to keep these extreme values from throwing off our XGBoost/regression scaling, we should cap them (winsorize) at the 99th percentile during the feature engineering step.
+
+### Delivery Time (`delivery_days` in `orders.csv`)
+* Almost all orders are delivered in 3 to 6 days. Only 3 orders took 11 days (the maximum). This is a normal distribution of shipping times, so no action or capping is needed here.
 
 ---
 
-## 4. Reference & Join Integrity
-A cross-referencing audit of the primary key (`customer_id`) was conducted across all files:
-* **Customers table size:** 2,400 unique customers.
-* **Web Activity, Churn Labels, Interventions, RFM Snapshot:** Contains exactly 2,400 unique customers, matching `customers.csv` perfectly. There are **zero missing joins**.
-* **Orders:** All customers have at least one order in `orders.csv`. There are **zero orphaned orders**.
-* **Support Tickets:** **1,247 unique customers** have raised support tickets. The remaining **1,153 customers (48.04%)** have **never** interacted with support.
-  * **Treatment Recommendation:** Impute ticket counts as `0`, resolution hours as `0`, and sentiment scores as neutral (`0.0` or a dummy placeholder) for the 1,153 inactive support profiles.
+## 4. Table Joins & Referential Integrity
+
+I ran cross-checks across all tables (`customers`, `web_events_snapshot`, `support_tickets`, `orders`, and `churn_labels`) to ensure everything joins cleanly on `customer_id`:
+* **Perfect Matches:** Every customer ID in the profile table has a matching row in `web_events_snapshot`, `churn_labels`, and `rfm_modeling_snapshot`. There are no missing records.
+* **Orphaned Orders:** None. Every customer has at least one order in the history table.
+* **Support Ticket Match:** Out of 2,400 customers, only 1,247 have ever opened a support ticket. For the remaining 1,153 customers, we must impute their ticket count to `0`, resolution hours to `0`, and set their sentiment score to a neutral `0.0`.
+
