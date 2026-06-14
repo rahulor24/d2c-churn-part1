@@ -17,8 +17,8 @@ plt.rcParams.update({
 # Palettes
 colors_churn = ["#2b5c8f", "#d95f02"] # blue/orange custom cohesive colors
 
-DATA_DIR = r"C:\Users\Lenovo\.gemini\antigravity\scratch\d2c_customer_churn\data"
-STATIC_DIR = r"C:\Users\Lenovo\.gemini\antigravity\scratch\d2c_customer_churn\part1\static"
+DATA_DIR = r"../data"
+STATIC_DIR = r"static"
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 # Load modelling snapshot (contains pre-merged features as of snapshot)
